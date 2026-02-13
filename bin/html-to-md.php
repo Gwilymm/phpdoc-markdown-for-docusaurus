@@ -3,23 +3,34 @@
 /**
  * Used to rename HTML files to MD files.
  * Adds a JSON file for Docusaurus index.
- * Organizes files into subdirectories based on type.
+ * Organizes files into subdirectories based on namespace-like segments.
  */
 
-function getDirContents(string $dir, array $results = []): array
+function getDirContents(string $dir): array
 {
+    $results = [];
     $files = scandir($dir);
 
     foreach ($files as $file) {
-        $path = realpath($dir . DIRECTORY_SEPARATOR . $file);
-        if (!is_dir($path)) {
-            if (!preg_match('/\.html$/', $path)) {
-                continue;
-            }
-            $results[] = $path;
-        } elseif ($file !== '.' && $file !== '..') {
-            $results += getDirContents($path, $results);
+        if ($file === '.' || $file === '..') {
+            continue;
         }
+
+        $path = realpath($dir . DIRECTORY_SEPARATOR . $file);
+        if ($path === false) {
+            continue;
+        }
+
+        if (is_dir($path)) {
+            $results = array_merge($results, getDirContents($path));
+            continue;
+        }
+
+        if (!preg_match('/\.html$/', $path)) {
+            continue;
+        }
+
+        $results[] = $path;
     }
 
     return $results;
@@ -62,39 +73,57 @@ function get_target_dir(): string
     return $target;
 }
 
+function normalizeNamespaceSegment(string $segment): string
+{
+    $segment = preg_replace('/([a-z0-9])([A-Z])/', '$1-$2', $segment);
+    return strtolower($segment ?? '');
+}
+
+/**
+ * Organize App-Namespace-ClassName.html as namespace/classname.md
+ * Example: App-Api-Resource-FaunaSurvey-Processor-MyClass.html
+ *      => api/resource/fauna-survey/processor/MyClass.html
+ */
 function organizeFile(string $filePath, string $baseDir): string
 {
     $fileName = basename($filePath);
-    if (preg_match('/App-([A-Za-z]+)-(.*)\.html$/', $fileName, $matches)) {
-        $type = strtolower($matches[1]);
-        $targetDir = $baseDir . '/' . $type;
 
-        if (!is_dir($targetDir)) {
-            mkdir($targetDir, 0777, true);
-        }
-
-        $newPath = $targetDir . '/' . $fileName;
-        rename($filePath, $newPath);
-        return $newPath;
+    if (!preg_match('/^App-(.+)\.html$/', $fileName, $matches)) {
+        return $filePath;
     }
 
-    return $filePath;
+    $parts = explode('-', $matches[1]);
+    if (count($parts) <= 1) {
+        return $filePath;
+    }
+
+    $className = array_pop($parts);
+    $dirs = array_map('normalizeNamespaceSegment', $parts);
+    $targetDir = rtrim($baseDir, '/') . '/' . implode('/', $dirs);
+
+    if (!is_dir($targetDir)) {
+        mkdir($targetDir, 0777, true);
+    }
+
+    $newPath = $targetDir . '/' . $className . '.html';
+    rename($filePath, $newPath);
+
+    return $newPath;
 }
 
 function generateJsonFile(string $dir, string $label, int $position, string $description): void
 {
     $jsonContent = [
-        "label" => $label,
-        "position" => $position,
-        "link" => [
-            "type" => "generated-index",
-            "description" => $description,
+        'label' => $label,
+        'position' => $position,
+        'link' => [
+            'type' => 'generated-index',
+            'description' => $description,
         ],
     ];
 
     $jsonPath = $dir . '/_category_.json';
 
-    // Ensure the directory exists
     if (!is_dir($dir)) {
         mkdir($dir, 0777, true);
     }
@@ -106,14 +135,13 @@ function generateJsonFile(string $dir, string $label, int $position, string $des
 $target = get_target_dir();
 $files = getDirContents($target);
 
-$position = 2; // Initial sidebar position
-$organizedTypes = [];
+$position = 2;
+$organizedDirectories = [];
 
 foreach ($files as $file) {
     echo sprintf('Processing %s...', $file);
     $content = file_get_contents($file);
 
-    // Skip empty files
     if (empty(trim($content))) {
         echo 'Empty file. Deleting...';
         unlink($file);
@@ -121,30 +149,28 @@ foreach ($files as $file) {
         continue;
     }
 
-    // Organize file into type-based directories
     $file = organizeFile($file, $target);
 
-    // Extract type from organized path
-    if (preg_match('/App-([A-Za-z]+)-/', basename($file), $matches)) {
-        $organizedTypes[strtolower($matches[1])] = true;
+    $relativeDir = trim(str_replace(rtrim($target, '/'), '', dirname($file)), '/');
+    if ($relativeDir !== '') {
+        $organizedDirectories[$relativeDir] = true;
     }
 
-    // Replace .html links with .md
     $content = str_replace('.html)', '.md)', $content);
     $content = preg_replace('/\.html(\#[\w\_]+)\)/', '.md$1)', $content);
 
-    // Rename file to .md
     $mdFilePath = preg_replace('/\.html$/', '.md', $file);
 
-    file_put_contents($mdFilePath, $content);
+    file_put_contents($file, $content);
     rename($file, $mdFilePath);
     echo 'DONE' . PHP_EOL;
 }
 
-// Generate the JSON file for each organized folder
-foreach (array_keys($organizedTypes) as $type) {
-    $path = $target . '/' . $type;
+foreach (array_keys($organizedDirectories) as $directory) {
+    $path = $target . '/' . $directory;
     if (is_dir($path)) {
-        generateJsonFile($path, ucfirst($type) . " Documentation", $position++, "Browse all available " . $type . "s in this project.");
+        $label = ucfirst(basename($directory)) . ' Documentation';
+        $description = 'Browse documentation for ' . str_replace('/', ' / ', $directory) . '.';
+        generateJsonFile($path, $label, $position++, $description);
     }
 }
