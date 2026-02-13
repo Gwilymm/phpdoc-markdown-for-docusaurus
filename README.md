@@ -39,6 +39,7 @@ Modify the configuration to suit your project. You can read more about [phpDocum
 ```
 
 After you've created the configuration file, you can now run phpdoc without arguments, then run the php script to fix the generated files.
+The post-processing script also reorganizes generated API files into a nested folder structure based on namespaces (for example `App-Api-Resource-Foo-Bar.html` becomes `api/resource/foo/Bar.md`).
 
 ```bash
 ./vendor/bin/phpdoc && php ./vendor/gwilymm/phpdoc-markdown-for-docusaurus/bin/html-to-md.php --dir="docs"
